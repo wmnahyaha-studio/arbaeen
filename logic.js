@@ -67,8 +67,8 @@
     return out;
   }
 
-  // Word hiding for the "احفظ" stage. Level 0 shows all, 1 hides every third word, 2 every other word,
-  // 3 leaves the first letter, 4 hides all. Words of the narrator line (before `from`) always show.
+  // Word hiding for practice. Level 0 shows all; 1 hides one word in three, 2 every other word, 3 two words in three
+  // (the three choices; never down to letters); 4 hides all. Words of the narrator line (before `from`) always show.
   function mask(nWords, level, from) {
     const out = [];
     for (let i = 0; i < nWords; i++) {
@@ -76,7 +76,7 @@
       if (k < 0 || level === 0) out.push("show");
       else if (level === 1) out.push(k % 3 === 2 ? "hide" : "show");
       else if (level === 2) out.push(k % 2 === 1 ? "hide" : "show");
-      else if (level === 3) out.push("first");
+      else if (level === 3) out.push(k % 3 === 0 ? "show" : "hide");
       else out.push("hide");
     }
     return out;
@@ -105,9 +105,11 @@
     if (a.length >= 2 && b.length >= 2 && (a === "و" + b || b === "و" + a || a === "ف" + b || b === "ف" + a)) return true;   // a dropped or added و / ف
     const L = Math.max(a.length, b.length);
     if (L < 4) return false;
-    const k = lev(a, b);
+    const k = Math.min(lev(a, b), lev(sound(a), sound(b)));
     return k <= 1 || (L >= 7 && k <= 2);
   }
+  // letters a speech service often swaps in classical Arabic (ث/س/ص, ذ/ز/ظ/ض, ط/ت)
+  const sound = (w) => w.replace(/[ثص]/g, "س").replace(/[ذظض]/g, "ز").replace(/ط/g, "ت");
   const heardWords = (t) => String(t).replace(/ﷺ/g, " صلى الله عليه وسلم ").split(/\s+/).map(norm).filter(Boolean);
 
   // Following a recitation (like Tarteel): match what the speech service heard against the known text, word by word.
@@ -117,7 +119,7 @@
   // skipped phrase it finds its place ahead the same way. Heard words that match nothing are ignored.
   function follow(expected, heard, look = 4, far = 16) {
     const E = expected.map(norm), R = heardWords(heard), st = E.map(() => "wait");
-    let p = 0, passes = 1, reached = false;
+    let p = 0, passes = 1, reached = false, front = 0;   // front: the furthest place reached so far
     const skipMarks = () => { while (p < E.length && !E[p]) st[p++] = "ok"; };   // punctuation-only tokens
     const said = (k) => { st[k] = st[k] === "miss" || st[k] === "fixed" ? "fixed" : "ok"; };
     const runAt = (i, j, max) => { let m = 0; while (m < max && i + m < R.length && j + m < E.length && E[j + m] && near(R[i + m], E[j + m])) m++; return m; };
@@ -135,8 +137,9 @@
         const back = [p - 1, p - 2, p - 3].find((k) => k >= 0 && st[k] === "miss" && near(r, E[k]));
         if (back !== undefined) { st[back] = "fixed"; continue; }
       }
-      if (hit < 0 && i + 1 < R.length) {   // ahead, after a skipped phrase
-        for (let k = look + 1; k <= far && p + k + 1 < E.length; k++) if (E[p + k] && runAt(i, p + k, 2) === 2) { hit = p + k; break; }
+      if (hit < 0 && i + 1 < R.length) {   // ahead: after a skipped phrase, or resuming where an earlier pass stopped
+        const reach = Math.max(far, front - p + look);
+        for (let k = look + 1; k <= reach && p + k + 1 < E.length; k++) if (E[p + k] && runAt(i, p + k, 2) === 2) { hit = p + k; break; }
       }
       if (hit < 0 && i + 1 < R.length) {   // back: the reciter repeats from an earlier place
         let bestJ = -1, bestLen = 1;
@@ -144,9 +147,12 @@
         if (bestJ >= 0) { p = bestJ; passes++; hit = bestJ; }
       }
       if (hit < 0) continue;
-      for (let k = p; k < hit; k++) st[k] = E[k] ? "miss" : "ok";
+      // Words jumped over: new ground becomes "miss"; ground covered in an earlier pass keeps its state (a reciter who
+      // goes back and then resumes where he stopped made no mistake there).
+      for (let k = p; k < hit; k++) if (k >= front || st[k] === "wait") st[k] = E[k] ? "miss" : "ok";
       for (let k = hit; k < hit + span; k++) said(k);
       p = hit + span; skipMarks();
+      front = Math.max(front, p);
     }
     if (p >= E.length) reached = true;
     const n = (x) => st.filter((y) => y === x).length;

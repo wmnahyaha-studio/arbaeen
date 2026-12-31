@@ -1,12 +1,13 @@
-// الأربعون النووية: screens and events. State lives in this browser only (localStorage).
+// الأربعون النووية | ومن أحياها: screens and events. Progress stays in this browser (localStorage); nothing is sent anywhere.
 (function () {
   const H = window.HADITH, C = window.COMP, S = window.SOURCE, KEY = "arbaeen-nawawi.v1";
   const DEMO = /[?&]demo\b/.test(location.search);   // sample progress for review screenshots, never saved
   const $app = document.getElementById("app"), $nav = document.getElementById("tabs");
+  const $head = document.getElementById("head"), $side = document.getElementById("headside");
 
   // ---------- state ----------
   function load() {
-    if (DEMO) return L.demoState(L.today());
+    if (DEMO) { const d = L.demoState(L.today()); d.theme = /[?&]dark\b/.test(location.search) ? "dark" : "light"; return d; }
     try {
       const st = JSON.parse(localStorage.getItem(KEY));
       if (st && st.v === 1 && typeof st.h === "object" && Array.isArray(st.days)) {
@@ -18,31 +19,98 @@
   }
   let st = load();
   const save = () => { if (!DEMO) localStorage.setItem(KEY, JSON.stringify(st)); };
-  let ui = {};
+  let ui = {}, prevStage = null;
+  function applyTheme() {
+    const t = st.theme === "dark" ? "dark" : "light";
+    document.documentElement.dataset.theme = t;
+    const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = t === "dark" ? "#170D2C" : "#FBF8F4";
+  }
 
   // ---------- helpers ----------
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const num = (x) => `<span class="num">${x}</span>`;
   const fmt = (iso) => new Intl.DateTimeFormat("ar-u-nu-latn", { weekday: "long", day: "numeric", month: "long" }).format(new Date(iso + "T12:00"));
-  const waw = (cls, label) => `<svg class="waw ${cls}" viewBox="0 0 539 904" ${label ? `role="img" aria-label="${esc(label)}"` : 'aria-hidden="true"'}><use href="#waw"/></svg>`;
-  const STATE_AR = { none: "لم يبدأ", started: "بدأه", mem: "محفوظ", firm: "ثابت" };
+  const kalima = (k) => (k === 1 ? "كلمة واحدة" : k === 2 ? "كلمتان" : k <= 10 ? `${num(k)} كلمات` : `${num(k)} كلمة`);
+  const marra = (k) => (k === 1 ? "مرة واحدة" : k === 2 ? "مرتين" : k <= 10 ? `${num(k)} مرات` : `${num(k)} مرة`);
   const N = () => st.level || 50, mine = () => H.slice(0, N());          // the person's level: the first 10, 30 or 50
   const lvName = (n = N()) => (C.levels.find((l) => l.n === n) || {}).name || "";
-  const LC = { 10: "#00AAA4", 30: "#3BB4E2", 50: "#6A32C3" };   // level colours from the brand book (teal, sky, violet)
-  const many = (k) => (k <= 10 ? `${num(k)} أحاديث` : `${num(k)} حديثًا`);
-  const nextN = () => { for (let n = 1; n <= N(); n++) if (!["mem", "firm"].includes(L.status(st, n))) return n; return null; };
-  const wawCls = (n, withNext) => L.status(st, n) + (withNext && n === nextN() ? " next" : "");
-  const top = () => `<div class="top"><a class="mark" href="#/"><img src="assets/icon-ink.png" alt="ومن أحياها"><span>الأربعون النووية</span></a><a class="about" href="#/about">عن البرنامج</a></div>`;
-  const credit = (h) => `<p class="small credit">النص وتشكيله والشرح والفوائد من ${h ? `<a href="${esc(h.url)}" target="_blank" rel="noopener">` : `<a href="${esc(S.url)}" target="_blank" rel="noopener">`}${esc(S.name)} (${esc(S.site)})</a>، كما وردت فيها.</p>`;
+  const LC = { 10: "#00AAA4", 30: "#3BB4E2", 50: "#6A32C3" };            // level colours from the brand book (teal, sky, violet)
+  const STATE_AR = { none: "لم يُحفظ", started: "بدأته", mem: "محفوظ", firm: "متقَن" };
+  const isMem = (n) => ["mem", "firm"].includes(L.status(st, n));
+  const nextN = () => { for (let n = 1; n <= N(); n++) if (!isMem(n)) return n; return null; };
+  const waw = (cls) => `<svg class="waw ${cls}" viewBox="0 0 539 904" aria-hidden="true"><use href="#waw"/></svg>`;
+  const P = {
+    mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
+    stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/>',
+    bulb: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
+    eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+    check: '<path d="M5 12.5l4.2 4.2L19 7"/>',
+    star: '<path d="M12 4l2.3 4.8 5.2.7-3.8 3.6.9 5.2L12 15.8l-4.6 2.5.9-5.2-3.8-3.6 5.2-.7z"/>',
+    back: '<path d="M9 6l6 6-6 6"/>',
+    hash: '<path d="M9 4L7 20M17 4l-2 16M4.5 9h16M3.5 15h16"/>',
+    quote: '<path d="M10 7H6.5A1.5 1.5 0 0 0 5 8.5V12h5zM10 12c0 3-1.5 5-4 5.5M19 7h-3.5A1.5 1.5 0 0 0 14 8.5V12h5zM19 12c0 3-1.5 5-4 5.5"/>',
+    user: '<circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c1.2-3.8 4-5.6 7.5-5.6s6.3 1.8 7.5 5.6"/>',
+    order: '<path d="M4 6h11M4 12h7M4 18h13M18 9l2.5-3L23 9"/>',
+    fill: '<rect x="3" y="9" width="18" height="6" rx="2"/><path d="M8 12h.01M12 12h4"/>',
+    open: '<path d="M10 6H6.5A1.5 1.5 0 0 0 5 7.5v10A1.5 1.5 0 0 0 6.5 19h10a1.5 1.5 0 0 0 1.5-1.5V14M13 4h7v7M20 4l-9 9"/>',
+  };
+  const ico = (k, sw = 1.9) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[k]}</svg>`;
+
+  // A short, soft tone: a missed word glides down, a right answer glides up. With a light buzz on phones.
+  let actx = null;
+  const audio = () => { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === "suspended") actx.resume(); } catch (e) { actx = null; } return actx; };
+  function tone(kind) {
+    const a = audio(); if (!a) return;
+    const t = a.currentTime, [f0, f1] = kind === "good" ? [620, 930] : [880, 440];
+    const voice = (type, mul, peak, len) => {
+      const o = a.createOscillator(), g = a.createGain(), f = a.createBiquadFilter();
+      o.type = type; f.type = "lowpass"; f.frequency.value = 2600;
+      o.frequency.setValueAtTime(f0 * mul, t); o.frequency.exponentialRampToValueAtTime(f1 * mul, t + 0.15);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.018); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+      o.connect(f).connect(g).connect(a.destination); o.start(t); o.stop(t + len + 0.02);
+    };
+    voice("sine", 1, 0.13, 0.24); voice("triangle", 1.5, 0.03, 0.18);
+  }
+  const buzz = (ms) => { if (navigator.vibrate) navigator.vibrate(ms); };
+
+  // ---------- install (home-screen app) ----------
+  // Android/Chrome offers a real install prompt we can trigger; iPhone has none for websites, so we show the steps.
+  let installEvt = null;
+  addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; if (document.querySelector(".toast, #install")) { document.getElementById("sheet").innerHTML = ""; render(); } });
+  addEventListener("appinstalled", () => { installEvt = null; st.installSeen = true; save(); render(); });
+  const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const shareIco = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-label="زر المشاركة" style="width:20px;height:20px;vertical-align:-4px"><path d="M12 15V3.5M7.5 7.5 12 3l4.5 4.5"/><path d="M8 10.5H6.5A1.5 1.5 0 0 0 5 12v7.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V12a1.5 1.5 0 0 0-1.5-1.5H16"/></svg>';
+  function installHow() {
+    if (standalone()) return `<p class="note-ok">التطبيق مثبّت على جهازك، وأنت تستعمله الآن من أيقونته.</p>`;
+    if (installEvt) return `<p class="muted">ثبّته بضغطة واحدة، فيظهر بين تطبيقاتك ويفتح بملء الشاشة ويعمل دون إنترنت.</p>
+      <div class="btns"><button class="btn block" data-act="install">${ico("check", 2.4)}ثبّت الآن</button></div>`;
+    if (isIOS()) return `<ol class="steps"><li>اضغط زر المشاركة ${shareIco} في شريط المتصفح.</li><li>اختر «إضافة إلى الشاشة الرئيسية».</li><li>افتح التطبيق من أيقونته، فيظهر بملء الشاشة.</li></ol>`;
+    return `<ol class="steps"><li>افتح قائمة المتصفح (⋮).</li><li>اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».</li><li>افتح التطبيق من أيقونته، فيظهر بملء الشاشة.</li></ol>`;
+  }
+  // A small, quiet card above the tab bar (no backdrop, nothing blocked): on phones only, on the home screen, two
+  // seconds after arriving, in at most two visits; «لاحقًا» hides it for good. The same steps stay in Settings.
+  let installShownThisLoad = false;
+  const isPhone = () => matchMedia("(pointer: coarse)").matches || /Android|iPhone|iPad/.test(navigator.userAgent);
+  function installCard() {
+    const forced = DEMO && /[?&]install\b/.test(location.search);
+    if (!forced && (DEMO || st.installSeen || standalone() || !st.level || !isPhone() || (st.installShown || 0) >= 2)) return "";
+    if (!installShownThisLoad && !forced) { installShownThisLoad = true; st.installShown = (st.installShown || 0) + 1; save(); }
+    const action = installEvt ? `<button class="btn small" data-act="install">ثبّت</button>`
+      : `<button class="btn small" data-act="installHow">كيف؟</button>`;
+    return `<div class="toast" role="status"><div class="row"><img src="assets/icon-192.png" alt=""><div class="grow"><b>أضِف التطبيق إلى شاشتك</b>
+      <span>ليفتح بملء الشاشة ويعمل دون إنترنت.</span></div>${ui.installHow ? "" : action}<button class="x" data-act="installLater" aria-label="لاحقًا">لاحقًا</button></div>
+      ${ui.installHow ? installHow() : ""}</div>`;
+  }
 
   // ---------- level choice ----------
-  function chooser() {
-    return `${top()}<h1>اختر مستواك</h1><p class="sub">تحفظ أحاديث مستواك وحدها، ولك أن تغيّره متى شئت دون أن يضيع تقدمك.</p>
-      <div style="margin-top:18px">${C.levels.map((l) => `<button class="lvlpick ${st.level === l.n ? "on" : ""}" data-act="setLevel" data-n="${l.n}">
-        <span class="badge num" style="background:${LC[l.n]}">${l.n}</span><span class="grow"><b>${esc(l.name)}</b>
-        <span class="d">${many(l.n)}: من الحديث ${num(1)} إلى ${num(l.n)}${l.n > 42 ? "، الأربعون النووية وزيادات ابن رجب" : ""}</span>
-        <span class="small">حفظت منها ${num(L.memCount(st, l.n))}</span></span></button>`).join("")}</div>${credit()}`;
+  function levelPicks() {
+    return C.levels.map((l, k) => `<button class="lvlpick rise ${st.level === l.n ? "on" : ""}" style="--i:${k}" data-act="setLevel" data-n="${l.n}">
+      <span class="badge num" style="background:${LC[l.n]}">${l.n}</span><span class="grow"><b>${esc(l.name)}</b>
+      <span class="d">الأحاديث ${num(1)} إلى ${num(l.n)} · حفظت منها ${num(L.memCount(st, l.n))}</span></span></button>`).join("");
   }
+  const chooser = () => `<section class="page"><h1>اختر مستواك</h1><p class="sub">تحفظ أحاديث مستواك وحدها، ولك أن تغيّره متى شئت دون أن يضيع تقدمك.</p>
+    <div style="margin-top:18px">${levelPicks()}</div></section>`;
 
   // ---------- home ----------
   function home() {
@@ -50,90 +118,102 @@
     const day = L.today(), n = N(), nx = nextN(), due = L.due(st, day, n).filter((k) => k !== nx);
     const tasks = [
       ...(nx ? [{ n: nx, kind: st.h[nx] ? `من حيث وقفت · ${L.STAGES[st.h[nx].stage]}` : "الحديث التالي", stage: st.h[nx] ? st.h[nx].stage : 0, go: st.h[nx] ? "تابِع" : "ابدأ" }] : []),
-      ...due.map((k) => ({ n: k, kind: "مراجعة", stage: L.LAST, go: "راجِع" })),
+      ...due.map((k) => ({ n: k, kind: "حان موعد مراجعته", stage: L.LAST, go: "راجِع" })),
     ];
     const list = tasks.length
-      ? `<div class="card">${tasks.map((t) => { const h = H[t.n - 1];
-          return `<a class="task" href="#/h/${t.n}/${t.stage}"><span class="no">${num(t.n)}</span><span class="grow"><span class="open">${esc(h.open)}</span><br><span class="kind">${esc(t.kind)}</span></span><span class="go">${t.go}</span></a>`; }).join("")}</div>`
-      : `<p class="muted">حفظت أحاديث مستواك كلها. ثبّتها بالمراجعة حتى يوم المسابقة.</p>`;
-    return `${top()}
-      <h1>الأربعون النووية</h1><p class="sub">${esc(lvName())}: ${many(n)}، من ${num(1)} إلى ${num(n)}. <a href="#/level">غيّر المستوى</a></p>
-      <div class="stats"><div><div class="big num">${L.memCount(st, n)}</div><div class="lbl">محفوظ من ${num(n)}</div></div>
-        <div><div class="big num">${L.firmCount(st, n)}</div><div class="lbl">ثابت</div></div>
-        <div><div class="big num">${L.streak(st, day)}</div><div class="lbl">أيام المواظبة</div></div></div>
-      <details class="explain"><summary>ما معنى هذه الأرقام؟</summary>
-        <p><b>محفوظ:</b> حديث سمّعته من حفظك وحكمت بأنه سليم مرة واحدة.</p>
-        <p><b>ثابت:</b> حديث محفوظ راجعته سليمًا مرتين في موعديهما: بعد يوم من حفظه، ثم بعد ثلاثة أيام. التسميع قبل الموعد تدريب لا يُحسب مراجعة.</p>
-        <p><b>أيام المواظبة:</b> الأيام المتتالية التي عملت فيها شيئًا في البرنامج (تقدمت في مرحلة، أو سمّعت، أو أجبت عن سؤال في تحدي اليوم). إذا مرّ يوم كامل بلا عمل بدأ العدّ من جديد.</p></details>
+      ? `<div class="card rise" style="--i:3">${tasks.map((t) => { const h = H[t.n - 1];
+          return `<a class="task" href="#/h/${t.n}/${t.stage}"><span class="no num">${t.n}</span><span class="grow"><span class="open">${esc(h.open)}</span><span class="kind">${esc(t.kind)}</span></span><span class="go">${t.go}</span></a>`; }).join("")}</div>`
+      : `<p class="muted">حفظت أحاديث مستواك كلها. راجعها حتى يوم المسابقة.</p>`;
+    const mark = (s) => (s === "mem" ? ico("check", 2.6) : s === "firm" ? ico("star", 2.2) : "");
+    return `<section class="page">
+      <h1>الأربعون النووية</h1>
+      <div class="stats">
+        <div class="tile main rise" style="--i:0"><div class="big num">${L.memCount(st, n)}</div><div class="lbl">محفوظ من ${num(n)}</div></div>
+        <div class="tile rise" style="--i:1"><div class="big num">${L.firmCount(st, n)}</div><div class="lbl">متقَن</div></div>
+        <div class="tile rise" style="--i:2"><div class="big num">${L.streak(st, day)}</div><div class="lbl">أيام متتالية</div></div>
+      </div>
       <h2>تابِع</h2>${list}
       <h2>أحاديث مستواك</h2>
-      <div class="grid c${n === 10 ? 5 : n === 30 ? 6 : 10}">${mine().map((h) => `<a href="#/h/${h.n}" aria-label="الحديث ${h.n}: ${STATE_AR[L.status(st, h.n)]}">${waw(wawCls(h.n, true))}<span class="n">${h.n}</span></a>`).join("")}</div>
-      <div class="legend"><span>${waw("none")}لم يُحفظ</span><span>${waw("mem")}محفوظ</span><span>${waw("firm")}ثابت</span></div>
-      ${credit()}`;
+      <div class="tiles" style="--cols:${n === 10 ? 5 : n === 30 ? 6 : 7}">${mine().map((h, k) => { const s = L.status(st, h.n);
+        return `<a class="ht rise ${s} ${h.n === nx ? "next" : ""}" style="--i:${k}" href="#/h/${h.n}" aria-label="الحديث ${h.n}: ${STATE_AR[s]}"><span class="mark">${mark(s)}</span>${waw(s)}<span class="n num">${h.n}</span></a>`; }).join("")}</div>
+      <div class="legend"><span><i class="l0"></i>لم يُحفظ</span><span><i class="l1"></i>محفوظ</span><span><i class="l2"></i>متقَن</span></div>
+    </section>`;
+  }
+
+  // ---------- hadith list ----------
+  function list() {
+    if (!st.level) return chooser();
+    return `<section class="page"><h1>الأحاديث</h1><p class="sub">${esc(lvName())}</p><div class="hlist">
+      ${mine().map((h, k) => { const s = L.status(st, h.n);
+        return `<a class="hrow rise ${s}" style="--i:${k}" href="#/h/${h.n}"><span class="badge num">${h.n}</span>
+          <span class="grow"><span class="open">${esc(h.open)}</span><span class="who">${esc(h.who)}</span></span>
+          <span class="state">${STATE_AR[s]}</span><span class="chev" aria-hidden="true">‹</span></a>`; }).join("")}</div></section>`;
   }
 
   // ---------- one hadith ----------
-  const HIDE = ["الكلمات كلها ظاهرة", "تُخفى كلمة من كل ثلاث", "تُخفى نصف الكلمات", "يبقى أول حرف من كل كلمة", "النص كله مخفي"];
-  let voiceOff = "";   // set when this browser has the API but no working speech service (e.g. an app's built-in browser)
+  const HIDE = ["كلمة من ثلاث", "كلمة وكلمة", "كلمتان من ثلاث"];
   const SR = () => (voiceOff ? null : window.SpeechRecognition || window.webkitSpeechRecognition);
+  let voiceOff = "";   // set when this browser has the API but no working speech service (e.g. an app's built-in browser)
   const wordsOf = (h) => h.text.split(/\s+/);
-  const kalima = (k) => (k === 1 ? "كلمة واحدة" : k === 2 ? "كلمتان" : k <= 10 ? `${num(k)} كلمات` : `${num(k)} كلمة`);
   // The text in two blocks: the narrator line, then the hadith. cls(i) gives each word's state.
   function textOf(h, cls) {
     const W = wordsOf(h);
     const span = (i) => {
       const w = W[i], c = cls(i);
       if (c === "hide") return `<span class="w hide" data-act="show" data-i="${i}" role="button" tabindex="0" aria-label="اكشف الكلمة">${esc(w)}</span>`;
-      if (c === "first") { const [a, b] = L.firstLetter(w); return `<span class="w first" data-act="show" data-i="${i}" role="button" tabindex="0" aria-label="اكشف الكلمة">${esc(a)}${b ? "&zwj;" : ""}<span class="rest">${b ? "&zwj;" : ""}${esc(b)}</span></span>`; }  // ZWJ keeps the letter's joined form across the split
       return `<span class="w ${c}" data-i="${i}">${esc(w)}</span>`;
     };
     const run = (a, b) => Array.from({ length: b - a }, (_, k) => span(a + k)).join(" ");
     return `<div class="text"><p class="isnad">${run(0, h.cut)}</p><p class="matn">${run(h.cut, W.length)}</p></div>`;
   }
-  // Recitation: what the speech service heard so far, and each word's class (wait, ok, miss; faint when peeking).
+  // Segmented control; its thumb slides from the last value shown under the same name.
+  const segMem = {};
+  function seg(name, items, on, act, extra = "") {
+    const from = name in segMem ? segMem[name] : on; segMem[name] = on;
+    return `<div class="seg ${extra}" style="--n:${items.length};--i:${from}" data-to="${on}"><span class="thumb"></span>
+      ${items.map((t, k) => `<button class="${k === on ? "on" : ""} ${t.done ? "done" : ""}" data-act="${act}" data-v="${k}">${t.label || t}</button>`).join("")}</div>`;
+  }
+
+  // Recitation: what the speech service heard so far. "conf" uses final results only and marks mistakes; "live" adds what
+  // is still being heard and shows words early in a lighter tone, so nothing turns red while the service is deciding.
   const heard = () => (ui.listen ? ui.listen.finals + " " + ui.listen.interim : "");
-  // Two readings: "confirmed" (final results only) marks mistakes; "live" (with what is still being heard) shows words
-  // early in a lighter tone, so a word is never marked wrong while the service is still deciding.
   function reading(h) {
     const W = wordsOf(h), me = ui.listen;
     const conf = L.follow(W, me ? me.finals : ""), live = me && me.interim ? L.follow(W, heard()) : conf;
     return { W, conf, live };
   }
-  const marra = (k) => (k === 1 ? "مرة واحدة" : k === 2 ? "مرتين" : k <= 10 ? `${num(k)} مرات` : `${num(k)} مرة`);
   const folCls = (r) => (i) => {
     const c = r.conf.st[i], l = r.live.st[i], me = ui.listen;
     let k;
-    if (l !== c && (l === "ok" || l === "fixed")) k = l + " live";   // being said now, not yet confirmed
-    else if (c !== "wait") k = c;                                    // ok, miss, or fixed (forgiven, kept for review)
+    if (l !== c && (l === "ok" || l === "fixed")) k = l + " live";
+    else if (c !== "wait") k = c;
     else k = me && me.hints.has(i) ? "hint" : ui.peek ? "peek" : "wait";
     return k + (me && me.on && i === r.live.pos ? " cur" : "");
   };
 
   function memorise(h, n, status) {
     const rr = st.h[n], mode = ui.mode || (rr && rr.mem ? "recite" : "practice");
-    const state = rr && rr.mem ? `<div class="statusline"><span class="chip">${STATE_AR[status]}</span>
-        <span class="small">مراجعات سليمة ${num(Math.min(rr.ok, 2))} من ${num(2)} · المراجعة القادمة: ${rr.next <= L.today() ? "اليوم" : esc(fmt(rr.next))}</span></div>` : "";
-    const modes = `<div class="modes"><button data-act="mode" data-m="practice" class="${mode === "practice" ? "on" : ""}">تدرّب</button><button data-act="mode" data-m="recite" class="${mode === "recite" ? "on" : ""}">سمِّع بصوتك</button></div>`;
+    const state = rr && rr.mem ? `<p class="small" style="margin:12px 0 0">${STATE_AR[status]} · المراجعة القادمة: ${rr.next <= L.today() ? "اليوم" : esc(fmt(rr.next))}</p>` : "";
+    const modes = seg("mode", ["تدرّب", "سمِّع بصوتك"], mode === "practice" ? 0 : 1, "mode", "dark");
     if (mode === "practice") {
       const lv = ui.level ?? 1, m = L.mask(wordsOf(h).length, lv, h.cut), shown = ui.shown || new Set();
-      return `${state}${modes}<div class="level"><span>الدرجة ${num(lv)} من ${num(4)}: ${HIDE[lv]}</span></div>
+      return `${state}${modes}${seg("hide", HIDE, lv - 1, "level")}
         ${textOf(h, (i) => (shown.has(i) ? "shown" : m[i]))}
-        <p class="small">اقرأ بصوتك، والمس الكلمة المخفية لتكشفها.</p>
-        <div class="btns">${lv < 4 ? `<button class="btn" data-act="level" data-d="1">أخفِ أكثر</button>` : `<button class="btn" data-act="mode" data-m="recite">إلى التسميع</button>`}
-        ${lv > 0 ? `<button class="btn ghost" data-act="level" data-d="-1">أظهر أكثر</button>` : ""}</div>`;
+        <p class="tip">اقرأ بصوتك، والمس الكلمة المخفية لتكشفها.</p>
+        <div class="btns"><button class="btn block" data-act="mode" data-v="1">${ico("mic")}إلى التسميع</button></div>`;
     }
-    const verdict = (good) => `<div class="verdict">${good
-      ? `<button class="btn" data-act="recite" data-ok="1">سليم</button><button class="btn ghost" data-act="recite" data-ok="0">فيه خطأ</button>`
-      : `<button class="btn" data-act="recite" data-ok="0">فيه خطأ</button><button class="btn ghost" data-act="recite" data-ok="1">سليم</button>`}</div>`;
+    const verdict = (good) => `<div class="btns two">${good
+      ? `<button class="btn level" data-act="recite" data-ok="1">${ico("check", 2.4)}سليم</button><button class="btn soft" data-act="recite" data-ok="0">فيه خطأ</button>`
+      : `<button class="btn" data-act="recite" data-ok="0">فيه خطأ</button><button class="btn soft" data-act="recite" data-ok="1">سليم</button>`}</div>`;
     const rd = reading(h), total = rd.W.length;
-    if (ui.verdict) return `${state}${modes}${textOf(h, ui.listen ? folCls(rd) : () => "show")}<p class="note-ok">${esc(ui.verdict)}</p>${ui.after || ""}`;
+    if (ui.verdict) return `${state}${modes}${textOf(h, ui.listen ? folCls(rd) : () => "show")}<p class="note-ok" style="margin-top:14px">${esc(ui.verdict)}</p>${ui.after || ""}`;
     if (!SR()) {   // no speech service in this browser: recite aloud, then reveal and judge
-      return `${state}${modes}${voiceOff ? `<p class="note-ok">${esc(voiceOff)}</p>` : ""}
-        <p class="muted">سمِّع الحديث بصوت مسموع، لنفسك أو لصاحب يمسك الهاتف، ثم اكشف النص واحكم بنفسك.${voiceOff ? "" : " (التسميع بالصوت يعمل في كروم وإيدج على الجوال والحاسوب، وفي سفاري.)"}</p>
+      return `${state}${modes}${voiceOff ? `<p class="alert">${esc(voiceOff)}</p>` : ""}
+        <p class="muted" style="margin-top:12px">سمِّع الحديث بصوت مسموع، لنفسك أو لصاحب يمسك الهاتف، ثم اكشف النص واحكم بنفسك.${voiceOff ? "" : " (التسميع بالصوت يعمل في كروم وإيدج على الجوال والحاسوب، وفي سفاري.)"}</p>
         ${textOf(h, (i) => (ui.reveal || i < h.cut ? "show" : "wait"))}
-        ${ui.reveal ? verdict(true) : `<div class="btns"><button class="btn" data-act="reveal">اكشف النص</button></div>`}`;
+        ${ui.reveal ? verdict(true) : `<div class="btns"><button class="btn block" data-act="reveal">${ico("eye")}اكشف النص</button></div>`}`;
     }
-    const L2 = ui.listen, peekBtn = `<button class="btn ghost small" data-act="peek">${ui.peek ? "أخفِ النص" : "أظهر النص باهتًا"}</button>`;
+    const L2 = ui.listen;
     const bar = `<div class="folbar" aria-hidden="true"><i id="fol-bar" style="width:${Math.round((100 * rd.live.ok) / total)}%"></i></div>`;
     let ctl;
     if (L2 && L2.done) {
@@ -143,44 +223,46 @@
           <div class="small">${c.miss ? `فاتتك ${kalima(c.miss)}` : "لم تفتك كلمة"}${L2.hints.size ? ` · استعنت بالتلميح ${marra(L2.hints.size)}` : ""}${c.fixed ? ` · صحّحت ${kalima(c.fixed)}` : ""}${c.passes > 1 ? ` · سمّعته ${marra(c.passes)}` : ""}</div></div></div>
         ${missed.length ? `<div class="missed"><b>بقيت خطأً:</b>${missed.map((w) => `<span>${esc(w)}</span>`).join("")}</div>` : ""}
         ${forgiven.length ? `<div class="missed fixed"><b>صحّحتها، فراجعها:</b>${forgiven.map((w) => `<span>${esc(w)}</span>`).join("")}</div>` : ""}
-        <p class="small">التعرف على الصوت قد يخطئ، والحكم لك.</p>${verdict(good)}<div class="btns"><button class="btn ghost small" data-act="listen">أعد التسميع</button></div>`;
-    } else if (L2 && L2.on) ctl = `<div class="listening"><span class="dot"></span>يستمع… <span class="small" id="fol-count">${num(rd.live.ok)} من ${num(total)}</span></div><p class="small" id="fol-note"></p>
-        <div class="btns"><button class="btn" data-act="stopListen">انتهيت</button><button class="btn ghost small" data-act="hint">ما الكلمة التالية؟</button>${peekBtn}</div>`;
-    else ctl = `<div class="btns"><button class="btn" data-act="listen">ابدأ التسميع</button>${peekBtn}</div>
-        <p class="small">سمِّع من أول الحديث، فتظهر كل كلمة حين تقولها، وتُعلَّم الكلمة الفائتة بالأحمر. ولك أن تعيد عبارة أو الحديث كله، فيتابعك الموقع: ما صحّحته يُغفر ويبقى بالأصفر لتراجعه، وما أخطأته ثانية يبقى أحمر. وإن تعثّرت فاضغط «ما الكلمة التالية؟». يحوّل المتصفح صوتك إلى نص بخدمته (Google في كروم وإيدج، وApple في سفاري)، فيصل الصوت إليها أثناء التسميع فقط، ولا يحفظ النادي منه شيئًا.</p>`;
-    return `${state}${modes}${bar}${textOf(h, folCls(rd))}${L2 && L2.err ? `<p class="note-ok">${esc(L2.err)}</p>` : ""}${ctl}`;
+        <p class="small" style="margin-top:10px">التعرف على الصوت قد يخطئ، والحكم لك.</p>${verdict(good)}
+        <div class="btns"><button class="btn soft block" data-act="listen">${ico("mic")}أعد التسميع</button></div>`;
+    } else if (L2 && L2.on) ctl = `<div class="listening"><span class="dot"></span>يستمع… <span class="small" id="fol-count">${num(rd.live.ok)} من ${num(total)}</span></div>
+        <div class="recbar"><button class="btn" data-act="stopListen">${ico("stop")}انتهيت</button>
+        <button class="iconbtn" data-act="hint" aria-label="ما الكلمة التالية؟" title="ما الكلمة التالية؟">${ico("bulb")}</button>
+        <button class="iconbtn ${ui.peek ? "on" : ""}" data-act="peek" aria-label="أظهر النص باهتًا" title="أظهر النص باهتًا">${ico("eye")}</button></div>`;
+    else ctl = `<div class="recbar"><button class="btn" data-act="listen">${ico("mic")}ابدأ التسميع</button>
+        <button class="iconbtn ${ui.peek ? "on" : ""}" data-act="peek" aria-label="أظهر النص باهتًا" title="أظهر النص باهتًا">${ico("eye")}</button></div>
+        <p class="tip">سمِّع من أول الحديث، فتظهر كل كلمة حين تقولها. ولك أن تعيد عبارة أو الحديث كله، فيتابعك الموقع: ما صحّحته يُغفر ويبقى بالأصفر لتراجعه، وما أخطأته يبقى أحمر. وعند آخر الحديث تظهر النتيجة. يحوّل المتصفح صوتك إلى نص بخدمته (Google في كروم وإيدج، وApple في سفاري) أثناء التسميع فقط.</p>`;
+    return `${state}${modes}${bar}${textOf(h, folCls(rd))}${L2 && L2.err ? `<p class="alert">${esc(L2.err)}</p>` : ""}${ctl}`;
   }
 
   function hadith(n, stage) {
     const h = H[n - 1]; if (!h) return notFound();
-    if (st.level && n > st.level) return `${top()}<a class="back" href="#/list">→ الأحاديث</a><h1>الحديث ${num(n)}</h1>
-      <p class="muted" style="margin-top:12px">هذا الحديث خارج ${esc(lvName())}، وهو يضم الأحاديث من ${num(1)} إلى ${num(st.level)}.</p>
-      <div class="btns"><a class="btn" href="#/level">غيّر المستوى</a></div>`;
+    if (st.level && n > st.level) return `<section class="page"><a class="back" href="#/list">→ الأحاديث</a><h1>الحديث ${num(n)}</h1>
+      <p class="muted" style="margin-top:12px">هذا الحديث خارج ${esc(lvName())}.</p>
+      <div class="btns"><a class="btn" href="#/settings">غيّر المستوى</a></div></section>`;
     const r = st.h[n] || { stage: 0 }, status = L.status(st, n), memd = status === "mem" || status === "firm";
     if (stage == null || isNaN(stage)) stage = memd ? L.LAST : r.stage;
     const cur = Math.max(0, Math.min(L.LAST, stage));
-    const stages = L.STAGES.map((s, i) => `<button data-act="stage" data-s="${i}" class="${i === cur ? "cur" : i < r.stage || memd ? "done" : ""}" ${i === cur ? 'aria-current="step"' : ""}>${s}</button>`).join("");
-    const meta = `<div class="meta"><span>${esc(h.attr)}</span>${h.grade ? `<span>${esc(h.grade)}</span>` : ""}</div>`;
+    const stages = seg("stage" + n, L.STAGES.map((s, i) => ({ label: s, done: i < r.stage || memd })), cur, "stage");
     let body;
     if (cur === 0) {
-      body = `${textOf(h, () => "show")}${meta}<div class="btns"><button class="btn" data-act="advance" data-s="1">قرأته، إلى الفهم</button></div>`;
+      body = `${textOf(h, () => "show")}<div class="meta"><span>${esc(h.attr)}</span>${h.grade ? `<span>${esc(h.grade)}</span>` : ""}</div>
+        <div class="btns"><button class="btn block" data-act="advance" data-s="1">إلى الفهم</button></div>`;
     } else if (cur === 1) {
-      const paras = h.expl.split(/\n+/).filter(Boolean);
-      body = `<h2>الشرح</h2><div class="expl ${ui.fullExpl || paras.length <= 2 ? "" : "cut"}">${paras.map((p) => `<p>${esc(p)}</p>`).join("")}</div>
-        ${paras.length > 2 && !ui.fullExpl ? `<button class="btn ghost small" data-act="fullExpl">أكمل الشرح</button>` : ""}
-        ${h.hints.length ? `<h2>من فوائد الحديث</h2><ul class="hints">${h.hints.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
-        <h2>تأمَّل</h2><label class="small" for="note">كيف أعمل به اليوم؟ يبقى ما تكتبه على جهازك.</label>
-        <textarea id="note" data-n="${n}">${esc(st.notes[n] || "")}</textarea>
-        <div class="btns"><button class="btn" data-act="advance" data-s="2">فهمته، إلى الحفظ</button></div>`;
+      // Short and whole: complete sentences from the start of the source's explanation (h.brief, verbatim), and its first
+      // three benefits. The full explanation stays at the source, one tap away from the source line.
+      const src = `<a class="srclink" href="${esc(h.url)}" target="_blank" rel="noopener">المصدر: ${esc(S.name)} ${ico("open", 2)}</a>`;
+      body = `<div class="expl"><h3>المعنى باختصار</h3><p>${esc(h.brief)}</p>${src}</div>
+        ${h.hints.length ? `<div class="expl"><h3>من فوائد الحديث</h3><ul>${h.hints.slice(0, 3).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>${src}</div>` : ""}
+        <div class="btns"><button class="btn block" data-act="advance" data-s="2">إلى الحفظ</button></div>`;
     } else {
       body = memorise(h, n, status);
     }
-    const prev = n > 1 ? `<a class="btn ghost small" href="#/h/${n - 1}">الحديث ${num(n - 1)}</a>` : "";
-    const next = n < N() ? `<a class="btn ghost small" href="#/h/${n + 1}">الحديث ${num(n + 1)}</a>` : "";
-    return `${top()}<a class="back" href="#/list">→ الأحاديث</a>
-      <div class="head">${waw(ui.animFrom || L.status(st, n), STATE_AR[status])}<div><h1>الحديث ${num(n)}</h1><div class="muted">${esc(h.who)}${h.rajab ? " · من زيادات ابن رجب" : ""}</div></div></div>
-      <div class="stages" role="list">${stages}</div>${body}
-      <div class="btns" style="justify-content:space-between;margin-top:30px">${prev}${next}</div>${credit(h)}`;
+    const from = prevStage && prevStage.n === n ? prevStage.s : cur;
+    prevStage = { n, s: cur };
+    return `<section class="${from === cur ? "page" : ""}"><a class="back" href="#/list">→ الأحاديث</a>
+      <div class="hhead"><h1>الحديث ${num(n)}</h1><div class="who">${esc(h.who)}${h.rajab ? " · من زيادات ابن رجب" : ""}</div></div>
+      ${stages}<div class="page">${body}</div></section>`;
   }
 
   // Speech: start, follow live (without re-rendering the page), stop.
@@ -191,155 +273,168 @@
     $app.querySelectorAll(".text .w[data-i]").forEach((el) => { el.className = "w " + cls(+el.dataset.i); });
     const c = document.getElementById("fol-count"); if (c) c.innerHTML = `${num(rd.live.ok)} من ${num(total)}`;
     const b = document.getElementById("fol-bar"); if (b) b.style.width = Math.round((100 * rd.live.ok) / total) + "%";
-    if (rd.conf.miss > me.lastMiss && navigator.vibrate) navigator.vibrate(40);   // a short buzz on a missed word (phones)
+    if (rd.conf.miss > me.lastMiss) { tone("miss"); buzz(45); }   // a soft tone and a buzz the moment a word is missed
     me.lastMiss = rd.conf.miss;
     const cur = $app.querySelector(".text .w.cur");   // keep the reader's place on screen in long hadith
-    if (cur) { const r = cur.getBoundingClientRect(); if (r.top < 90 || r.bottom > innerHeight - 150) cur.scrollIntoView({ block: "center", behavior: "smooth" }); }
-    // Stop by itself only after a clean recitation; with mistakes left, keep listening so the reciter can repeat.
-    const note = document.getElementById("fol-note");
-    if (note) note.textContent = rd.conf.done && rd.conf.miss ? `وصلت إلى آخر الحديث، وبقيت ${rd.conf.miss === 1 ? "كلمة واحدة" : rd.conf.miss === 2 ? "كلمتان" : rd.conf.miss + " كلمات"} بالأحمر. أعد ما فاتك أو الحديث كله، والموقع يتابعك، أو اضغط «انتهيت».` : "";
-    if (rd.conf.done && !rd.conf.miss && me.on) act.stopListen();
-  }
-
-  // ---------- list ----------
-  function list() {
-    if (!st.level) return chooser();
-    const nx = nextN();
-    return `${top()}<h1>الأحاديث</h1><p class="sub">${esc(lvName())}: ${many(N())} بترتيب الكتاب. <a href="#/level">غيّر المستوى</a></p><div style="margin-top:14px">
-      ${mine().map((h) => `<a class="li" href="#/h/${h.n}">${waw(L.status(st, h.n))}<span class="no num ${h.n === nx ? "next" : ""}">${h.n}</span>
-        <span class="grow"><span class="open">${esc(h.open)}</span><br><span class="who">${esc(h.who)} · ${STATE_AR[L.status(st, h.n)]}</span></span></a>`).join("")}</div>${credit()}`;
+    if (cur) { const r = cur.getBoundingClientRect(); if (r.top < 90 || r.bottom > innerHeight - 160) cur.scrollIntoView({ block: "center", behavior: "smooth" }); }
+    if (rd.conf.done && me.on) act.stopListen();   // the end of the hadith: stop and show the result
   }
 
   // ---------- activities ----------
-  const ACTS = [["num", "بالرقم", "رقم حديث، فتذكر أوله وراويه"], ["open", "بالطَّرَف", "أول الحديث، فتذكر رقمه"],
-    ["who", "من الراوي؟", "أربعة اختيارات"], ["order", "رتّب الحديث", "مقاطع مبعثرة تعيد ترتيبها"],
-    ["fill", "أكمل الكلمة", "كلمة محذوفة باختيارات"], ["reflect", "تأمَّل", "فائدة وسطر تكتبه لنفسك"]];
+  const ACTS = [
+    ["num", "بالرقم", "نعطيك رقم حديث، فتذكّر أوله وراويه"],
+    ["open", "بالطَّرَف", "نعطيك أول الحديث، فاختر رقمه"],
+    ["who", "من الراوي؟", "نعطيك أول الحديث، فاختر راويه"],
+    ["order", "رتّب الحديث", "ابنِ أول الحديث من مقاطعه"],
+    ["fill", "أكمل الكلمة", "اختر الكلمة الناقصة"],
+  ];
   const KIND = Object.fromEntries(ACTS.map(([k, t]) => [k, t]));
+  const ICO = { num: "hash", open: "quote", who: "user", order: "order", fill: "fill" };
+  const HOW = {
+    num: "نعطيك رقم حديث من مستواك. تذكّر في نفسك أوله وراويه، ثم اكشف الجواب وقيّم نفسك بصدق.",
+    open: "نعطيك أول الحديث، فاختر رقمه كما في الكتاب.",
+    who: "نعطيك أول الحديث، فاختر الصحابي الذي رواه.",
+    order: "المس المقاطع بترتيبها الصحيح لتبني أول الحديث.",
+    fill: "في الحديث كلمة ناقصة، فاختر الصحيحة.",
+  };
   function pool() {
-    const M = mine(), mem = M.filter((h) => ["mem", "firm"].includes(L.status(st, h.n))), seen = M.filter((h) => L.status(st, h.n) !== "none");
+    const M = mine(), mem = M.filter((h) => isMem(h.n)), seen = M.filter((h) => L.status(st, h.n) !== "none");
     return mem.length >= 3 ? mem : seen.length >= 3 ? seen : M.slice(0, 3);
   }
   function currentQ() {
-    if (ui.practice) return { q: ui.practice, label: `تدريب: ${KIND[ui.practice.type]}` };
+    if (ui.practice) return { q: ui.practice };
     const day = L.today();
     if (!st.daily || st.daily.day !== day || st.daily.level !== N()) { st.daily = L.daily(st, mine(), day); save(); }
-    const d = st.daily;
-    if (d.i >= d.qs.length) return { done: true, label: "تحدي اليوم" };
-    return { q: d.qs[d.i], label: `تحدي اليوم · سؤال ${num(d.i + 1)} من ${num(d.qs.length)}` };
+    st.daily.res ||= [];
+    return st.daily.i >= st.daily.qs.length ? { done: true } : { q: st.daily.qs[st.daily.i] };
   }
   function qView(q) {
-    const h = H[q.n - 1], a = ui.ans, nextBtn = `<div class="btns"><button class="btn" data-act="qnext">التالي</button></div>`;
-    const reveal = `<p class="open">${esc(h.open)}…</p><p class="small">الحديث ${num(h.n)} · ${esc(h.who)} · <a href="#/h/${h.n}">افتح الحديث</a></p>`;
-    if (q.type === "num") return `<div class="big num">${q.n}</div><p>اذكر أول الحديث وراويه، ثم اكشف.</p>
-      ${a ? `${reveal}<div class="verdict"><button class="btn" data-act="qscore" data-ok="1">عرفته</button><button class="btn ghost" data-act="qscore" data-ok="0">لم أعرفه</button></div>`
-          : `<div class="btns"><button class="btn" data-act="qreveal">اكشف</button></div>`}`;
+    const h = H[q.n - 1], a = ui.ans;
+    const openBtn = `<a class="btn soft block" href="#/h/${h.n}">${ico("open")}افتح الحديث ${num(h.n)}</a>`;
+    const answer = `<div class="answer"><div class="open">${esc(h.open)}…</div><div class="who">الحديث ${num(h.n)} · ${esc(h.who)}</div></div>`;
+    const nextBtn = `<div class="btns two"><button class="btn" data-act="qnext">التالي</button>${openBtn}</div>`;
+    if (q.type === "num") return `<div class="qbig num">${q.n}</div>
+      ${a ? `${answer}<div class="btns two"><button class="btn level" data-act="qscore" data-ok="1">${ico("check", 2.4)}عرفته</button><button class="btn soft" data-act="qscore" data-ok="0">لم أعرفه</button></div><div class="btns">${openBtn}</div>`
+          : `<div class="btns"><button class="btn block" data-act="qreveal">${ico("eye")}اكشف الجواب</button></div>`}`;
     if (q.type === "open" || q.type === "who") {
       const right = q.type === "open" ? q.n : h.who;
-      return `<p class="open">${esc(h.open)}…</p><p>${q.type === "open" ? "ما رقم هذا الحديث؟" : "من راوي هذا الحديث؟"}</p>
+      return `<div class="qopen">${esc(h.open)}…</div>
         <div class="opts">${q.opts.map((o, i) => `<button data-act="qpick" data-i="${i}" ${a ? "disabled" : ""} class="${a ? (o === right ? "right" : a.pick === i ? "wrong" : "") : ""}">${q.type === "open" ? num(o) : esc(o)}</button>`).join("")}</div>
-        ${a ? `<p class="small" style="margin-top:12px">الحديث ${num(h.n)} · ${esc(h.who)} · <a href="#/h/${h.n}">افتح الحديث</a></p>${nextBtn}` : ""}`;
+        ${a ? `<p class="note-ok" style="margin-top:12px">${a.ok ? "أحسنت." : "الصواب معلَّم باللون."}</p>${nextBtn}` : ""}`;
     }
     if (q.type === "fill") {
       const w = L.bodyWords(h);
       const line = w.slice(q.from, q.to).map((x, k) => (q.from + k === q.idx ? (a ? `<b>${esc(x)}</b>` : "……") : esc(x))).join(" ");
-      return `<p class="open">${q.from > 0 ? "… " : ""}${line}${q.to < w.length ? " …" : ""}</p><p>أكمل الكلمة.</p>
+      return `<div class="qopen">${q.from > 0 ? "… " : ""}${line}${q.to < w.length ? " …" : ""}</div>
         <div class="opts">${q.opts.map((o, i) => `<button data-act="qpick" data-i="${i}" ${a ? "disabled" : ""} class="${a ? (o === q.ans ? "right" : a.pick === i ? "wrong" : "") : ""}">${esc(o)}</button>`).join("")}</div>
-        ${a ? `<p class="small" style="margin-top:12px">الحديث ${num(h.n)} · <a href="#/h/${h.n}">افتح الحديث</a></p>${nextBtn}` : ""}`;
+        ${a ? `<p class="note-ok" style="margin-top:12px">${a.ok ? "أحسنت." : "الصواب معلَّم باللون."}</p>${nextBtn}` : ""}`;
     }
-    if (q.type === "order") {
-      const built = ui.built || [], full = built.length === q.parts.length, ok = full && built.every((v, i) => v === i);
-      return `<p>رتّب أول الحديث ${num(h.n)} بلمس المقاطع بترتيبها.</p><div class="built card">${built.map((i) => esc(q.parts[i])).join(" ") || '<span class="small">…</span>'}</div>
-        <div class="chips">${q.order.map((i) => `<button data-act="chip" data-i="${i}" ${built.includes(i) ? 'class="used" disabled' : ""}>${esc(q.parts[i])}</button>`).join("")}</div>
-        ${full ? `<p class="note-ok" style="margin-top:12px">${ok ? "ترتيب صحيح." : "في الترتيب خطأ."}</p><div class="btns">${ok ? "" : `<button class="btn ghost" data-act="rebuild">أعد</button>`}<button class="btn" data-act="qscore" data-ok="${ok ? 1 : 0}">التالي</button></div>` : ""}`;
-    }
-    // reflect
-    return `<p class="open">${esc(q.hint || h.open)}</p><p class="small">من فوائد الحديث ${num(h.n)} (${esc(h.who)})</p>
-      <label class="small" for="note">كيف أعمل به اليوم؟</label><textarea id="note" data-n="${h.n}">${esc(st.notes[h.n] || "")}</textarea>
-      <div class="btns"><button class="btn" data-act="qscore" data-ok="1">حفظت تأملي</button></div>`;
+    // order
+    const built = ui.built || [], full = built.length === q.parts.length, ok = full && built.every((v, i) => v === i);
+    return `<p class="small" style="margin-top:8px">الحديث ${num(h.n)} · ${esc(h.who)}</p><div class="built">${built.map((i) => esc(q.parts[i])).join(" ") || '<span class="small">…</span>'}</div>
+      <div class="chips">${q.order.map((i) => `<button data-act="chip" data-i="${i}" ${built.includes(i) ? 'class="used" disabled' : ""}>${esc(q.parts[i])}</button>`).join("")}</div>
+      ${full ? `<p class="note-ok" style="margin-top:12px">${ok ? "ترتيب صحيح، أحسنت." : "في الترتيب خطأ."}</p><div class="btns two">${ok ? "" : `<button class="btn soft" data-act="rebuild">أعد الترتيب</button>`}<button class="btn" data-act="qscore" data-ok="${ok ? 1 : 0}">التالي</button></div>` : ""}`;
   }
   function activities() {
     if (!st.level) return chooser();
-    const c = currentQ();
-    const card = c.done
-      ? `<div class="card q"><div class="kind">${c.label}</div><p style="margin-top:8px">أتممت تحدي اليوم: ${num(st.daily.score)} من ${num(st.daily.qs.length)}. يتجدد غدًا.</p></div>`
-      : `<div class="card q" id="qcard"><div class="kind">${c.label}${ui.practice ? "" : ` · ${KIND[c.q.type]}`}</div>${qView(c.q)}
-         ${ui.practice ? `<div class="btns"><button class="btn ghost small" data-act="qclose">إلى تحدي اليوم</button></div>` : ""}</div>`;
-    const sessions = C.sessions.length
-      ? C.sessions.map((s) => `<div class="lvl"><div>${esc(s.day)} · ${num(esc(s.time))}</div><div class="small">${esc(s.place)} · ${esc(s.track)}</div></div>`).join("")
-      : `<p class="muted">يعلن النادي مواعيدها وأماكنها هنا.</p>`;
-    return `${top()}<h1>الأنشطة</h1><p class="sub">أسئلة من أحاديث ${esc(lvName())} مما بلغتَه، كما تسأل لجنة التسميع.</p>${card}
-      <h2>تدرّب</h2><div class="acts">${ACTS.map(([k, t, d]) => `<button data-act="practice" data-t="${k}"><b>${t}</b><span>${d}</span></button>`).join("")}</div>
-      <h2>مجالس التسميع</h2>${sessions}`;
+    const c = currentQ(), d = st.daily;
+    const dots = ui.practice ? "" : `<span class="dots">${d.qs.map((_, k) => `<i class="${k < d.res.length ? (d.res[k] ? "good" : "bad") : k === d.i ? "cur" : ""}"></i>`).join("")}</span>`;
+    let card;
+    if (c.done) {
+      const s = d.res.filter(Boolean).length;
+      card = `<div class="card qcard rise"><div class="qtop"><b>تحدي اليوم</b>${dots}</div><div class="cheer"><div class="score num">${s} / ${d.qs.length}</div>
+        <p class="muted">${s >= 4 ? "أحسنت! عُد غدًا لتحدٍّ جديد." : "أتممت تحدي اليوم. عُد غدًا لتحدٍّ جديد."}</p></div></div>`;
+    } else {
+      const t = c.q.type;
+      card = `<div class="card qcard rise"><div class="qtop"><b>${ui.practice ? "تدريب" : "تحدي اليوم"}</b>${dots}</div>
+        <div class="qtype c-${t}"><span class="ico">${ico(ICO[t])}</span><b>${KIND[t]}</b></div><p class="how">${HOW[t]}</p>
+        ${qView(c.q)}${ui.practice ? `<div class="btns"><button class="btn soft small" data-act="qclose">عودة إلى تحدي اليوم</button></div>` : ""}</div>`;
+    }
+    return `<section class="page"><h1>الأنشطة</h1><p class="sub">أسئلة من أحاديث ${esc(lvName())}، كما تسأل لجنة التسميع.</p>${card}
+      <h2>تدرّب على نوع واحد</h2><div class="acts">${ACTS.map(([k, t, dd], i) => `<button class="rise c-${k}" style="--i:${i}" data-act="practice" data-t="${k}"><span class="ico">${ico(ICO[k])}</span><b>${t}</b><span>${dd}</span></button>`).join("")}</div></section>`;
   }
 
-  // ---------- competition ----------
-  function comp() {
-    const day = L.today();
-    const lv = C.levels.map((l) => { let k = 0; for (let n = 1; n <= l.n; n++) if (["mem", "firm"].includes(L.status(st, n))) k++; return { ...l, k }; });
-    return `${top()}<h1>${esc(C.name || "المسابقة")}</h1>
-      <p class="sub">تنظّمها <span class="org">${esc(C.organizer)}</span>. تسميع حضوري أمام ${esc(C.tracks.join(" و"))}، والموقع للتحضير.</p>
-      <dl class="facts" style="margin-top:20px"><dt>الموعد</dt><dd>${C.date ? `${esc(fmt(C.date))} · الأيام الباقية: ${num(Math.max(0, L.daysBetween(day, C.date)))}` : "يُعلن قريبًا"}</dd>
-        <dt>المكان</dt><dd>${esc(C.place || "يُعلن قريبًا")}</dd><dt>الجوائز</dt><dd>${esc(C.prizes || "تُعلن قريبًا")}</dd></dl>
-      <h2>المستويات</h2><p class="small">يختار كل مشارك مستواه، ويُسمَّع في أحاديثه كلها.</p>
-      ${lv.map((l) => `<div class="lvl"><div class="row"><span class="grow">${esc(l.name)}: من الحديث ${num(1)} إلى ${num(l.n)}${l.n === st.level ? " · مستواك" : ""}</span><span class="small">${l.k === l.n ? "جاهز" : `حفظت ${num(l.k)} من ${num(l.n)}`}</span></div>
-        <div class="bar ${l.n === st.level ? "next" : ""}" style="--bc:${LC[l.n]}"><i style="width:${Math.round((100 * l.k) / l.n)}%"></i></div></div>`).join("")}
-      <div class="btns"><a class="btn ghost small" href="#/level">${st.level ? "غيّر مستواك" : "اختر مستواك"}</a></div>
-      <h2>القواعد</h2>${C.rules.length ? `<ul class="hints">${C.rules.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`
-        : `<p class="muted">تُعلن قواعد اللجنة قريبًا.</p>`}
-      <h2>المتن المعتمد</h2>${C.text ? `<p><a href="${esc(C.text.url)}" target="_blank" rel="noopener">${esc(C.text.name)}</a> (ملف PDF).</p>` : ""}
-      <p class="small">تسمّع اللجنة بهذا المتن. وإن اختلف لفظ في الموقع عنه، فالمعتمد المتن.</p>`;
+  // ---------- settings ----------
+  function settings() {
+    return `<section class="page"><h1>الإعدادات</h1>
+      <div class="group" id="level"><h2>المستوى</h2>${levelPicks()}</div>
+      <div class="group" id="install"><h2>التطبيق على جوالك</h2>${installHow()}</div>
+      <div class="group"><h2>المظهر</h2>${seg("theme", ["فاتح", "داكن"], st.theme === "dark" ? 1 : 0, "theme")}</div>
+      <div class="group"><h2>المصادر</h2><div class="srcs">
+        <div class="src-item"><b>نص الأحاديث وتشكيلها، والشرح، وفوائد الحديث</b><span>${esc(S.name)} (${esc(S.site)})، كما وردت فيها دون تغيير، وفق شروط استعمالها. ويُعرض من الشرح أوله بجمل كاملة، والشرح كاملًا في الموسوعة.</span>
+          <a class="btn soft small" href="${esc(S.url)}" target="_blank" rel="noopener">${ico("open")}زيارة الموسوعة</a></div>
+        ${C.text ? `<div class="src-item"><b>المتن الذي تسمّع به لجنة المسابقة</b><span>${esc(C.text.name)}. يختلف لفظه في بعض الأحاديث عن لفظ التطبيق، فالمعتمد في المسابقة لفظ كتاب الوزارة، فراجعه قبل التسميع أمام اللجنة.</span>
+          <a class="btn soft small" href="${esc(C.text.url)}" target="_blank" rel="noopener">${ico("open")}فتح المتن (PDF)</a></div>` : ""}
+        <div class="src-item"><b>عدد الأحاديث</b><span>الأربعون النووية اثنان وأربعون حديثًا، سمّاها جامعها الإمام النووي «الأربعين»، وزاد عليها ابن رجب الحنبلي ثمانية أحاديث في «جامع العلوم والحكم» فصارت خمسين (مقدمة جامع العلوم والحكم).</span></div>
+        <div class="src-item"><b>الخط</b><span>IBM Plex Sans Arabic، برخصة SIL Open Font License 1.1.</span></div>
+      </div></div>
+      <div class="group"><h2>الخصوصية</h2><p class="muted">لا حسابات ولا خادم. يُحفظ تقدمك على هذا الجهاز وحده: مستواك، ومرحلة كل حديث، وتواريخ الحفظ والمراجعة، والأيام المتتالية. لا يُرسل شيء إلى الفريق ولا إلى غيره، ولا يُطلب اسم ولا بريد. وإذا اخترت «سمِّع بصوتك»، يحوّل المتصفح صوتك إلى نص بخدمته (Google في كروم وإيدج، وApple في سفاري) أثناء التسميع فقط.</p></div>
+      <div class="group"><h2>نقل التقدم إلى جهاز آخر</h2><p class="muted">انسخ الرمز هنا، ثم الصقه في التطبيق على الجهاز الآخر.</p>
+        <div class="btns"><button class="btn soft" data-act="export">انسخ رمز تقدمك</button></div>
+        ${ui.code ? `<textarea class="code" readonly aria-label="رمز تقدمك" style="margin-top:10px">${esc(ui.code)}</textarea>` : ""}
+        <label class="small" for="imp" style="display:block;margin-top:14px">ألصق رمزًا من جهاز آخر</label><textarea id="imp" class="code"></textarea>
+        <div class="btns"><button class="btn soft" data-act="import">افتح التقدم من الرمز</button></div>${ui.msg ? `<p class="note-ok" style="margin-top:10px">${esc(ui.msg)}</p>` : ""}</div>
+      <div class="group"><h2>ابدأ من جديد</h2><div class="btns"><button class="btn soft" data-act="reset">امحُ تقدمي على هذا الجهاز</button></div></div>
+      <div class="group"><h2>إخلاء المسؤولية</h2><div class="src-item"><span>
+        هذا التطبيق وسيلة تطوعية من فريق ومن أحياها للمساعدة على حفظ الأحاديث ومراجعتها، ويُقدَّم كما هو دون أي ضمان.<br>
+        • نصوص الأحاديث وشروحها منقولة من مصدرها كما وردت فيه، والمعتمد في المسابقة متن اللجنة المطبوع.<br>
+        • التعرف على الصوت تقوم به خدمة المتصفح وقد يخطئ، والحكم الأخير للمستخدم وللجنة التحكيم.<br>
+        • التقدم محفوظ على جهاز المستخدم وحده، وقد يضيع بمسح بيانات المتصفح أو تغيير الجهاز، فليحتفظ المستخدم برمز النقل.<br>
+        • لا يتحمل الفريق مسؤولية أي ضرر مباشر أو غير مباشر، ولا فقدان للبيانات، ولا أي مشكلة تنشأ عن استعمال التطبيق أو تعذّر استعماله، والاستعمال على مسؤولية المستخدم.
+      </span></div></div>
+      <footer class="legal"><img src="assets/${st.theme === "dark" ? "lockup-bone" : "lockup-ink"}.png" alt="ومن أحياها">
+        © 2026 ومن أحياها، لجنة الموارد البشرية، جامعة قطر. جميع الحقوق محفوظة.<br>الإصدار 1.0</footer></section>`;
   }
 
-  // ---------- about ----------
-  function about() {
-    return `${top()}<img class="lockup" src="assets/lockup-ink.png" alt="ومن أحياها"><h1>عن البرنامج</h1>
-      <p>برنامج من ${esc(C.organizer)} في فريق ومن أحياها بجامعة قطر، يعين على حفظ الأربعين النووية وزيادات ابن رجب على مراحل: تقرأ الحديث، وتفهمه، وتحفظه، وتسمّعه، ثم تثبّته بالمراجعة حتى يوم المسابقة.</p>
-      <h2>النص</h2><p>نص الأحاديث وتشكيلها وشرحها وفوائدها من <a href="${esc(S.url)}" target="_blank" rel="noopener">${esc(S.name)} (${esc(S.site)})</a>، كما وردت فيها دون تغيير.${C.text ? ` والمتن الذي تسمّع به لجنة المسابقة هو <a href="${esc(C.text.url)}" target="_blank" rel="noopener">${esc(C.text.name)}</a>، فإن اختلف لفظ فالمعتمد المتن.` : ""}</p>
-      <p class="muted">الأربعون النووية اثنان وأربعون حديثًا، سمّاها جامعها الإمام النووي «الأربعين». ذكر ابن رجب في مقدمة «جامع العلوم والحكم» أن ابن الصلاح أملى ستة وعشرين حديثًا، فأخذها النووي وزاد عليها تمام اثنين وأربعين، ثم زاد ابن رجب ثمانية أحاديث حتى كملت خمسين. ويضم المستوى الثالث الخمسين كلها.</p>
-      <h2>خصوصيتك</h2><p>يحفظ الموقع تقدمك على هذا الجهاز وحده: مستواك، ومرحلة كل حديث، وتواريخ الحفظ والمراجعة، وأيام المواظبة، وتأملاتك. لا يُرسل شيء إلى النادي ولا إلى غيره، ولا يُطلب اسم ولا بريد.</p>
-      <p class="muted">وإذا اخترت «سمِّع بصوتك»، يحوّل المتصفح صوتك إلى نص بخدمته (Google في كروم وإيدج، وApple في سفاري)، فيصل الصوت إليها أثناء التسميع فقط، ولا يحفظ النادي منه شيئًا.</p>
-      <h2>انقل تقدمك</h2><p class="muted">انسخ الرمز هنا، ثم الصقه في الموقع على الجهاز الآخر.</p>
-      <div class="btns"><button class="btn ghost" data-act="export">انسخ رمز تقدمك</button></div>
-      ${ui.code ? `<textarea class="code" readonly aria-label="رمز تقدمك">${esc(ui.code)}</textarea>` : ""}
-      <label class="small" for="imp" style="display:block;margin-top:14px">ألصق رمزًا من جهاز آخر</label><textarea id="imp" class="code"></textarea>
-      <div class="btns"><button class="btn ghost" data-act="import">افتح التقدم من الرمز</button></div>${ui.msg ? `<p class="note-ok">${esc(ui.msg)}</p>` : ""}
-      <h2>ابدأ من جديد</h2><div class="btns"><button class="btn ghost" data-act="reset">امحُ تقدمي على هذا الجهاز</button></div>
-      ${credit()}`;
-  }
-
-  const notFound = () => `${top()}<h1>الصفحة غير موجودة</h1><p><a href="#/">إلى الرئيسة</a></p>`;
+  const notFound = () => `<section class="page"><h1>الصفحة غير موجودة</h1><div class="btns"><a class="btn" href="#/">إلى الرئيسة</a></div></section>`;
 
   // ---------- router ----------
   function route() { const p = (location.hash.replace(/^#\/?/, "") || "").split("/"); return { page: p[0] || "home", a: p[1], b: p[2] }; }
+  function placeNotch() {
+    const wrap = $nav.querySelector(".wrap"), on = $nav.querySelector("a.on"), bub = $nav.querySelector(".bubble");
+    if (!on) { wrap.style.setProperty("--x", "-90px"); return; }
+    wrap.style.setProperty("--x", on.offsetLeft + on.offsetWidth / 2 + "px");
+    if (bub.dataset.tab !== on.dataset.tab) { bub.innerHTML = on.querySelector("svg").outerHTML; bub.dataset.tab = on.dataset.tab; }
+    if (!wrap.classList.contains("ready")) requestAnimationFrame(() => wrap.classList.add("ready"));
+  }
   function render() {
+    applyTheme();
     const r = route();
-    const view = { home, list, act: activities, comp, about, level: chooser }[r.page];
     document.body.dataset.level = st.level || "";
+    const view = { home, list, act: activities, settings, about: settings, level: settings, comp: home }[r.page];
     $app.innerHTML = r.page === "h" ? hadith(+r.a, r.b === undefined ? null : +r.b) : view ? view() : notFound();
-    const tab = { home: "home", level: "home", list: "list", h: "list", act: "act", comp: "comp" }[r.page];
+    $side.innerHTML = st.level ? `<button class="lvlchip" data-act="goLevel">${esc(lvName())}</button>` : "";
+    const sh = document.getElementById("sheet"), card = r.page === "home" ? installCard() : "";
+    if (!card) sh.innerHTML = ""; else if (!sh.firstElementChild || ui.installHow) sh.innerHTML = card;
+    const tab = { home: "home", list: "list", h: "list", act: "act", settings: "settings", about: "settings", level: "settings", comp: "home" }[r.page];
     $nav.querySelectorAll("a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
-    if (ui.animTo) {   // the waw fills: the one revival moment
-      const w = $app.querySelector(".head .waw"), to = ui.animTo; ui.animFrom = ui.animTo = null;
-      requestAnimationFrame(() => requestAnimationFrame(() => w && w.setAttribute("class", "waw " + to)));
-    }
+    placeNotch();
+    $app.querySelectorAll(".seg[data-to]").forEach((el) => requestAnimationFrame(() => requestAnimationFrame(() => el.style.setProperty("--i", el.dataset.to))));
   }
   window.addEventListener("hashchange", () => { stopRec(); ui = {}; render(); scrollTo(0, 0); });
+  addEventListener("resize", placeNotch);
+  addEventListener("scroll", () => $head.classList.toggle("scrolled", scrollY > 4), { passive: true });
 
   // ---------- events ----------
   const go = (hash) => { location.hash = hash; };
   const act = {
-    setLevel(b) { const n = +b.dataset.n; if (L.LEVELS.includes(n)) { st.level = n; st.daily = null; save(); ui = {}; if (location.hash === "#/" || location.hash === "") render(); else go("#/"); } },
-    stage(b) { const n = +route().a; ui = {}; go(`#/h/${n}/${b.dataset.s}`); },
-    advance(b) { const n = +route().a; L.setStage(st, n, +b.dataset.s, L.today()); save(); ui = {}; go(`#/h/${n}/${b.dataset.s}`); },
-    fullExpl() { ui.fullExpl = true; render(); },
-    level(b) { ui.level = Math.max(0, Math.min(4, (ui.level ?? 1) + +b.dataset.d)); ui.shown = null; render(); },
-    show(b) { (ui.shown ||= new Set()).add(+b.dataset.i); render(); },
+    setLevel(b) { const n = +b.dataset.n; if (L.LEVELS.includes(n)) { st.level = n; st.daily = null; save(); ui = {}; if (route().page === "settings") render(); else if (location.hash === "#/" || location.hash === "") render(); else go("#/"); } },
+    goLevel() { go("#/settings"); },
+    install() { if (!installEvt) return; installEvt.prompt(); installEvt.userChoice.finally(() => { installEvt = null; st.installSeen = true; save(); render(); }); },
+    installHow() { ui.installHow = true; render(); },
+    installLater() { st.installSeen = true; save(); const sh = document.getElementById("sheet"); sh.classList.add("closing"); setTimeout(() => { sh.classList.remove("closing"); sh.innerHTML = ""; }, 260); },
+    theme(b) { st.theme = b.dataset.v === "1" ? "dark" : "light"; save(); render(); },
+    stage(b) { const n = +route().a; go(`#/h/${n}/${b.dataset.v}`); },
+    advance(b) { const n = +route().a; L.setStage(st, n, +b.dataset.s, L.today()); save(); go(`#/h/${n}/${b.dataset.s}`); },
+
+    level(b) { ui.level = Math.max(1, Math.min(3, +b.dataset.v + 1)); ui.shown = null; render(); },
+    show(b) { (ui.shown ||= new Set()).add(+b.dataset.i); const el = $app.querySelector(`.w[data-i="${b.dataset.i}"]`); if (el) { el.className = "w shown"; el.removeAttribute("role"); } },
     reveal() { ui.reveal = true; render(); },
-    mode(b) { stopRec(); ui = { mode: b.dataset.m, level: ui.level }; render(); },
-    peek() { ui.peek = !ui.peek; render(); },
+    mode(b) { stopRec(); ui = { mode: b.dataset.v === "1" ? "recite" : "practice", level: ui.level }; render(); },
+    peek() { ui.peek = !ui.peek; if (ui.listen && ui.listen.on) { liveUpdate(); $app.querySelectorAll('[data-act="peek"]').forEach((x) => x.classList.toggle("on", ui.peek)); } else render(); },
     hint() { const me = ui.listen, h = H[+route().a - 1]; if (!me || !h) return; const rd = reading(h); if (rd.live.pos < rd.W.length) me.hints.add(rd.live.pos); liveUpdate(); },
     listen() {
-      stopRec();
+      stopRec(); audio();
       const Rec = SR(); if (!Rec) return;
       const rec = new Rec(); rec.lang = "ar-SA"; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 5;
       const W = wordsOf(H[+route().a - 1]);
@@ -372,35 +467,36 @@
     },
     stopListen() { const me = ui.listen; if (!me) return; me.on = false; me.done = true; try { me.rec.stop(); } catch (e) { /* stopped */ } render(); },
     recite(b) {
-      const n = +route().a, before = L.status(st, n), res = L.recite(st, n, b.dataset.ok === "1", L.today()); save();
+      const n = +route().a, res = L.recite(st, n, b.dataset.ok === "1", L.today()); save();
       const rr = st.h[n], when = rr.next ? fmt(rr.next) : "";
-      ui.verdict = { memorised: `حُفظ الحديث. موعد مراجعته ${when}.`, reviewed: `أحسنت. المراجعة القادمة ${when}.`, firm: "ثبت الحديث. راجِعه متى شئت.",
-        early: `تسميع إضافي، وموعد مراجعته ${when}.`, practise: "لا بأس. عُد إلى الحفظ قليلًا ثم سمِّع.", again: `سيعود إليك للمراجعة ${when}.` }[res];
-      if (ui.listen) { stopRec(); }
-      ui.after = res === "practise" ? `<div class="btns"><button class="btn" data-act="mode" data-m="practice">إلى التدريب</button><button class="btn ghost" data-act="listen">أعد التسميع</button></div>`
-        : `<div class="btns"><a class="btn ghost" href="#/">إلى الرئيسة</a>${n < N() ? `<a class="btn" href="#/h/${n + 1}">الحديث ${num(n + 1)}</a>` : ""}</div>`;
-      const after = L.status(st, n);
-      if (after !== before) { ui.animFrom = before; ui.animTo = after; }
+      if (ui.listen) stopRec();
+      ui.verdict = { memorised: `حُفظ الحديث. موعد مراجعته ${when}.`, reviewed: `أحسنت. المراجعة القادمة ${when}.`, firm: "أتقنت الحديث. راجعه متى شئت.",
+        early: `تسميع إضافي، وموعد مراجعته ${when}.`, practise: "لا بأس. تدرّب قليلًا ثم سمِّع.", again: `سيعود إليك للمراجعة ${when}.` }[res];
+      ui.after = res === "practise"
+        ? `<div class="btns two"><button class="btn" data-act="mode" data-v="0">إلى التدريب</button><button class="btn soft" data-act="listen">أعد التسميع</button></div>`
+        : `<div class="btns"><a class="btn block" href="#/">إلى الرئيسة</a></div>`;
+      if (res === "memorised" || res === "firm") { tone("good"); buzz(20); }
       render();
     },
-    practice(b) { const r = L.rng(String(Date.now())), p = pool(); ui = { practice: L.question(b.dataset.t, p[Math.floor(r() * p.length)], mine(), r) }; render(); scrollTo(0, 0); },
+    practice(b) { const r = L.rng(String(Date.now())), p = pool(); ui = { practice: L.question(b.dataset.t, p[Math.floor(r() * p.length)], mine(), r) }; render(); scrollTo({ top: 0, behavior: "smooth" }); },
     qclose() { ui = {}; render(); },
     qreveal() { ui.ans = { shown: true }; render(); },
     qpick(b) {
       const q = currentQ().q, o = q.opts[+b.dataset.i], ok = q.type === "open" ? o === q.n : q.type === "who" ? o === H[q.n - 1].who : o === q.ans;
-      ui.ans = { pick: +b.dataset.i, ok }; if (!ui.practice) st.daily.score += ok ? 1 : 0; save(); render();
+      ui.ans = { pick: +b.dataset.i, ok }; tone(ok ? "good" : "miss"); if (!ok) buzz(35);
+      if (!ui.practice) { st.daily.res.push(ok); st.daily.score += ok ? 1 : 0; } save(); render();
     },
-    qscore(b) { if (!ui.practice) st.daily.score += b.dataset.ok === "1" ? 1 : 0; act.qnext(); },
-    qnext() { if (ui.practice) { act.practice({ dataset: { t: ui.practice.type } }); return; } st.daily.i += 1; L.touch(st, L.today()); save(); ui = {}; render(); },
+    qscore(b) { const ok = b.dataset.ok === "1"; if (!ui.practice) { st.daily.res.push(ok); st.daily.score += ok ? 1 : 0; } if (ok) tone("good"); act.qadvance(); },
+    qnext() { act.qadvance(); },
+    qadvance() { if (ui.practice) { act.practice({ dataset: { t: ui.practice.type } }); return; } st.daily.i += 1; L.touch(st, L.today()); save(); ui = {}; render(); },
     chip(b) { (ui.built ||= []).push(+b.dataset.i); render(); },
     rebuild() { ui.built = []; render(); },
     export() { ui.code = L.encode(st); render(); navigator.clipboard?.writeText(ui.code).then(() => { ui.msg = "نُسخ الرمز."; render(); }, () => {}); },
     import() { const s = L.decode(document.getElementById("imp").value); if (s) { st = s; save(); ui = { msg: "فُتح التقدم من الرمز." }; } else ui = { msg: "الرمز غير صحيح." }; render(); },
-    reset() { if (confirm("سيُمحى تقدمك على هذا الجهاز. هل أنت متأكد؟")) { st = L.newState(); save(); ui = { msg: "بدأت من جديد." }; render(); } },
+    reset() { if (confirm("سيُمحى تقدمك على هذا الجهاز. هل أنت متأكد؟")) { const t = st.theme; st = L.newState(); st.theme = t; save(); ui = { msg: "بدأت من جديد." }; go("#/"); render(); } },
   };
   document.addEventListener("click", (e) => { const b = e.target.closest("[data-act]"); if (b && act[b.dataset.act]) { e.preventDefault(); act[b.dataset.act](b); } });
   document.addEventListener("keydown", (e) => { const b = e.target.closest?.('[role="button"][data-act]'); if (b && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); act[b.dataset.act](b); } });
-  document.addEventListener("input", (e) => { if (e.target.id === "note") { const n = e.target.dataset.n; st.notes[n] = e.target.value.slice(0, 600); save(); } });
 
   render();
 })();
